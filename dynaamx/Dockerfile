@@ -1,6 +1,6 @@
 # Dynaamx build of Libredesk (built by .github/workflows/dynaamx-image.yml).
-# Same as upstream's Dockerfile except the base image, passed in by the workflow: upstream's
-# alpine:3.18 has been end of life since May 2025. The binary is static (CGO off), so the base
+# Same as upstream's Dockerfile except that the workflow passes in the base image, pinned by
+# digest. The binary is static (CGO off), so the base
 # only supplies CA certificates, the time zone data and the shell the compose file runs.
 ARG ALPINE
 FROM ${ALPINE}

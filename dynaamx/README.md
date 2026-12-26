@@ -3,7 +3,7 @@
 This fork builds [Libredesk](https://github.com/abhinavxd/libredesk) with a few changes for
 Dynaamx's support desk (support.dynaamx.tech, help.dynaamx.tech) and publishes the image
 `ghcr.io/aumair-malik/dynaamx-helpdesk:<version>-dynaamx.<revision>` (for example
-`v2.9.2-dynaamx.1`), where `<revision>` is the number in [`REVISION`](REVISION). The
+`v2.10.0-dynaamx.1`), where `<revision>` is the number in [`REVISION`](REVISION). The
 deployment itself (compose file, Coolify project, migration notes) lives in the private
 `dynaamx-self-hosted-deployments` repo.
 
@@ -14,10 +14,11 @@ All in [`apply.py`](apply.py), run against an untouched Libredesk release:
 1. **No "Powered by" credit anywhere**: agent sign-in page, chat widget (and its preview in
    the inbox settings, with the "Show powered by" switch, which no longer does anything),
    help center footers (Classic and Docs themes), survey page, and the footer of every email.
-2. **Every time zone in the dropdowns** (general settings and teams): the zones of the tzdata
-   the image installs (about 420, upstream lists 35), labelled with today's UTC offset, UTC
-   first, then by offset. Upstream's values are kept, so saved settings still match.
-3. **Base image** `alpine:3.24` in place of upstream's `alpine:3.18`, which is end of life.
+2. **Every time zone in the dropdowns** (general settings and teams): Libredesk ships the full
+   list itself since v2.10.0 (420 zones); the build checks it against the tzdata the image
+   installs and adds any zone that is missing.
+3. **Base image** `alpine:3.24`, pinned by digest (upstream uses the same release, unpinned,
+   since v2.10.0).
 
 Nothing else differs: the version (`--version`), database schema and upgrades are upstream's.
 

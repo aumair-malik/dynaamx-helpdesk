@@ -6,10 +6,9 @@
 1. Removes every "Powered by" credit: the agent sign-in page, the chat widget (and its preview
    in the inbox settings, with the now pointless "Show powered by" switch), the help center
    footers (both themes), the survey page and the footer of every email.
-2. Replaces the short time zone list (35 zones in v2.9.2) with every zone the server accepts:
-   zone.tab and zone1970.tab in the zoneinfo tree of the tzdata the image installs, so the
-   list matches what the server's time.LoadLocation can load. Labels carry the browser's
-   current offset.
+2. Checks that the time zone dropdowns offer every zone of the tzdata the image installs, and
+   adds any that is missing. Libredesk ships the full list itself since v2.10.0; before that
+   this build replaced its list of 35.
 
 Every edit must match exactly as often as expected, and a final check looks for any credit
 left, so a Libredesk release that moves things fails the build instead of shipping a credit.
@@ -45,69 +44,7 @@ REMOVALS = [
      r"\s*<p class=\"hcd-footer-powered\">.*?</p>", 1),
 ]
 
-TIMEZONES = "frontend/apps/main/src/constants/timezones.js"
-
-TIMEZONES_JS = """\
-// Dynaamx build (dynaamx/apply.py): every time zone the server accepts, from tzdata {version}
-// (zone.tab and zone1970.tab). Labels show each zone's UTC offset today, so they follow
-// daylight saving time. Upstream's short list is replaced; every zone it had is kept.
-const ZONES = {zones}
-
-const now = new Date()
-
-function offsetMinutes(timeZone) {{
-  try {{
-    const name = new Intl.DateTimeFormat('en-US', {{ timeZone, timeZoneName: 'longOffset' }})
-      .formatToParts(now)
-      .find((part) => part.type === 'timeZoneName')?.value
-    const match = /^GMT([+-])(\\d{{2}}):(\\d{{2}})$/.exec(name || '')
-    if (!match) return 0
-    const minutes = Number(match[2]) * 60 + Number(match[3])
-    return match[1] === '-' ? -minutes : minutes
-  }} catch {{
-    return null
-  }}
-}}
-
-function formatOffset(minutes) {{
-  if (minutes === null) return ''
-  const sign = minutes < 0 ? '-' : '+'
-  const abs = Math.abs(minutes)
-  const hh = String(Math.floor(abs / 60)).padStart(2, '0')
-  const mm = String(abs % 60).padStart(2, '0')
-  return ` (UTC${{sign}}${{hh}}:${{mm}})`
-}}
-
-function place(zone) {{
-  if (zone === 'UTC') return 'UTC'
-  const parts = zone.split('/')
-  const city = parts.pop()
-  return [city, ...parts.reverse()].join(', ').replaceAll('_', ' ')
-}}
-
-function build() {{
-  const rows = ZONES.map((zone) => ({{ zone, offset: offsetMinutes(zone), place: place(zone) }}))
-  rows.sort((a, b) => {{
-    if (a.zone === 'UTC' || b.zone === 'UTC') return a.zone === 'UTC' ? -1 : 1
-    if (a.offset !== b.offset) {{
-      if (a.offset === null) return 1
-      if (b.offset === null) return -1
-      return a.offset - b.offset
-    }}
-    return a.place.localeCompare(b.place)
-  }})
-  const out = {{}}
-  for (const row of rows) {{
-    let label = row.place + formatOffset(row.offset)
-    if (label in out) label += ` [${{row.zone}}]`
-    out[label] = row.zone
-  }}
-  return out
-}}
-
-// {{ "Karachi, Asia (UTC+05:00)": "Asia/Karachi", ... }}, UTC first, then by offset.
-export const timeZones = build()
-"""
+TIMEZONES = "frontend/shared-ui/constants/timezones.json"
 
 
 def fail(message: str) -> None:
@@ -136,53 +73,21 @@ def tab_zones(path: pathlib.Path) -> set[str]:
     return zones
 
 
-def tzdata_version(tzdata: pathlib.Path) -> str:
-    """tzdata.zi's version line (Debian, Ubuntu) or the `tzdata-version` file the workflow
-    writes from Alpine's package (Alpine ships no tzdata.zi)."""
-    zi = tzdata / "tzdata.zi"
-    if zi.is_file():
-        found = re.search(r"^# version (\S+)", zi.read_text(), re.M)
-        if found:
-            return found.group(1)
-    stamp = tzdata / "tzdata-version"
-    return stamp.read_text().split()[0].removeprefix("tzdata-") if stamp.is_file() else "(unknown version)"
-
-
 def timezones(src: pathlib.Path, tzdata: pathlib.Path, zones_out: pathlib.Path | None) -> None:
     path = src / TIMEZONES
-    old = path.read_text() if path.is_file() else fail(f"{TIMEZONES} not found")
-    if "export const timeZones" not in old:
-        fail(f"{TIMEZONES} no longer exports timeZones: update apply.py")
-    old_values = set(re.findall(r':\s*"([^"]+)"', old))
-    if len(old_values) < 10:
-        fail(f"{TIMEZONES}: could not read upstream's values")
+    if not path.is_file():
+        fail(f"{TIMEZONES} not found: Libredesk moved it, update apply.py")
+    upstream = json.loads(path.read_text())
+    if not isinstance(upstream, list) or len(upstream) < 400 or "UTC" not in upstream:
+        fail(f"{TIMEZONES} is no longer the full list of zones: update apply.py")
 
-    zones = tab_zones(tzdata / "zone.tab") | tab_zones(tzdata / "zone1970.tab") | {"UTC"}
-    missing = sorted(z for z in zones if z != "UTC" and not (tzdata / z).is_file())
-    if missing:
-        fail(f"listed in zone.tab but not in {tzdata}: {', '.join(missing[:5])}")
-    for value in sorted(old_values - zones):
-        # Upstream lists a few old names (America/Buenos_Aires), links to a zone under its
-        # current name. Keep the name a setting may already hold and drop the zone it points
-        # to, so the list has no duplicate place. A link's file is the zone's file.
-        if not (tzdata / value).is_file():
-            print(f"time zones: left out upstream's {value}, not in this tzdata (the server "
-                  "would reject it)")
-            continue
-        data = (tzdata / value).read_bytes()
-        same = [z for z in zones if z != "UTC" and (tzdata / z).read_bytes() == data]
-        if len(same) == 1:
-            zones.discard(same[0])
-        zones.add(value)
-
-    ordered = sorted(zones)
-    path.write_text(TIMEZONES_JS.format(
-        version=tzdata_version(tzdata),
-        zones=json.dumps(ordered, indent=2).replace('"', "'"),
-    ))
-    print(f"time zones: {len(ordered)} (upstream had {len(old_values)})")
+    known = tab_zones(tzdata / "zone.tab") | tab_zones(tzdata / "zone1970.tab")
+    added = sorted(known - set(upstream))
+    if added:
+        path.write_text(json.dumps(sorted([*upstream, *added]), indent=2) + "\n")
+    print(f"time zones: {len(upstream)} from upstream, added {', '.join(added) or 'none'}")
     if zones_out:
-        zones_out.write_text("\n".join(ordered) + "\n")
+        zones_out.write_text("\n".join([*upstream, *added]) + "\n")
 
 
 def check(src: pathlib.Path) -> None:
